@@ -37,6 +37,7 @@ class MarketingBase_Settings_Page {
 	public function register() {
 		add_action( 'admin_menu', array( $this, 'add_menu' ) );
 		add_action( 'admin_init', array( $this, 'suggest_privacy_policy_text' ) );
+		add_action( 'admin_notices', array( $this, 'render_flash' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( MARKETINGBASE_PLUGIN_FILE ), array( $this, 'action_links' ) );
 	}
 
@@ -44,13 +45,53 @@ class MarketingBase_Settings_Page {
 	 * @return void
 	 */
 	public function add_menu() {
-		add_options_page(
+		$hook = add_options_page(
 			__( 'MarketingBase', 'marketingbase' ),
 			__( 'MarketingBase', 'marketingbase' ),
 			'manage_options',
 			self::PAGE_SLUG,
 			array( $this, 'render' )
 		);
+		if ( $hook ) {
+			add_action( 'load-' . $hook, array( $this, 'refresh_status' ) );
+		}
+	}
+
+	/**
+	 * Before the page draws, ask MarketingBase whether this site and its store
+	 * are still connected there, so a disconnect made in the MarketingBase app
+	 * shows here at once rather than at the next hourly heartbeat. At most once
+	 * a minute, with a short timeout: an unreachable API leaves the page as it
+	 * was, never blank.
+	 *
+	 * @return void
+	 */
+	public function refresh_status() {
+		if ( ! current_user_can( 'manage_options' ) || ! MarketingBase_Options::is_connected() ) {
+			return;
+		}
+		$last = (int) MarketingBase_Options::get( 'last_heartbeat_at', 0 );
+		if ( time() - $last < MINUTE_IN_SECONDS ) {
+			return;
+		}
+		MarketingBase_Heartbeat::instance()->send( 5 );
+	}
+
+	/**
+	 * Say once, on the next admin page, what MarketingBase changed from its side.
+	 *
+	 * @return void
+	 */
+	public function render_flash() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		$code = MarketingBase_Options::take_flash();
+		if ( 'remote_disconnected' === $code ) {
+			$this->notice( 'warning', __( 'This site was disconnected in MarketingBase, so the pixel has stopped and WooCommerce order tracking is off. Connect again from Settings → MarketingBase to resume.', 'marketingbase' ) );
+		} elseif ( 'wc_remote_off' === $code ) {
+			$this->notice( 'warning', __( 'WooCommerce order tracking was turned off in MarketingBase, so orders no longer sync and the API key MarketingBase used has been removed. The pixel is still on. Click Enable order tracking to turn it back on.', 'marketingbase' ) );
+		}
 	}
 
 	/**

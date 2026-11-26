@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       MarketingBase
  * Description:       Connect this site to MarketingBase in one click: the Universal Pixel on every page, WooCommerce orders matched to your ads, no code to copy.
- * Version:           1.0.0
+ * Version:           1.0.1
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            MarketingBase
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'MARKETINGBASE_VERSION', '1.0.0' );
+define( 'MARKETINGBASE_VERSION', '1.0.1' );
 define( 'MARKETINGBASE_PLUGIN_FILE', __FILE__ );
 define( 'MARKETINGBASE_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MARKETINGBASE_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -58,6 +58,7 @@ function marketingbase_init() {
 	MarketingBase_Pixel::instance()->register();
 	MarketingBase_Heartbeat::instance()->register();
 	MarketingBase_WooCommerce::instance()->register();
+	MarketingBase_WooCommerce::register_activation_watch();
 	MarketingBase_Events::instance()->register();
 	MarketingBase_Content::instance()->register();
 

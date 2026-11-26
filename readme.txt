@@ -4,7 +4,7 @@ Tags: analytics, conversion tracking, attribution, pixel, woocommerce
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.0.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -85,6 +85,11 @@ Open MarketingBase (there is an "Open MarketingBase" button on the plugin settin
 Click **Disconnect** on the plugin settings page, or deactivate or delete the plugin. Deleting the plugin removes all stored connection data and the WooCommerce API key it created.
 
 == Changelog ==
+
+= 1.0.1 =
+* Installed WooCommerce after connecting? Order tracking now turns on by itself when WooCommerce is activated, and a notice says so. If you turned order tracking off yourself, it stays off.
+* The site tells MarketingBase whether WooCommerce is active, so the app can say "No WooCommerce" instead of just "Off".
+* Disconnecting in the MarketingBase app now shows here too. Removing the site stops the pixel and removes the WooCommerce API key MarketingBase used; disconnecting only the store turns order tracking off. The settings page checks with MarketingBase when it opens, so it is up to date as soon as you look, and a notice says what changed.
 
 = 1.0.0 =
 * First release.

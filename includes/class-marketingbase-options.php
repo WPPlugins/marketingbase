@@ -77,6 +77,36 @@ class MarketingBase_Options {
 	}
 
 	/**
+	 * Option holding a notice to show once on the next admin page. Kept apart
+	 * from the settings so it survives clear(): the notice that says the site
+	 * was disconnected is written right after the settings are wiped.
+	 */
+	const FLASH_KEY = 'marketingbase_flash';
+
+	/**
+	 * Remember a notice code to show once.
+	 *
+	 * @param string $code Notice code (see MarketingBase_Settings_Page::render_flash()).
+	 * @return void
+	 */
+	public static function set_flash( $code ) {
+		update_option( self::FLASH_KEY, (string) $code, false );
+	}
+
+	/**
+	 * Return the pending notice code, if any, and forget it.
+	 *
+	 * @return string
+	 */
+	public static function take_flash() {
+		$code = (string) get_option( self::FLASH_KEY, '' );
+		if ( '' !== $code ) {
+			delete_option( self::FLASH_KEY );
+		}
+		return $code;
+	}
+
+	/**
 	 * Switch to the pixel MarketingBase says this site should print.
 	 *
 	 * MarketingBase names the pixel in its answers to the heartbeat and to

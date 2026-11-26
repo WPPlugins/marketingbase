@@ -64,12 +64,24 @@ class MarketingBase_Heartbeat {
 	}
 
 	/**
-	 * Report status to the backend. A 401 means the platform revoked the
-	 * connection — we stop injecting locally so the two sides stay consistent.
+	 * Report status to the backend, and take back what MarketingBase decided.
 	 *
+	 * Disconnecting in the MarketingBase app reaches this site through the
+	 * answer, not through a call into the site (that would mean an endpoint on
+	 * every site that takes remote commands):
+	 * - 401/403: the site was removed in the app. Stop the pixel, remove the
+	 *   WooCommerce API key, wipe the connection.
+	 * - 200 with order_tracking false: the store was disconnected in the app.
+	 *   Turn order tracking off here too. A null or missing value means
+	 *   MarketingBase does not know (an older API), and nothing changes.
+	 *
+	 * Runs hourly from WP-Cron (which fires only when the site gets visits) and
+	 * when the settings page opens, so the page is right whenever it is looked at.
+	 *
+	 * @param int $timeout Request timeout in seconds; shorter while a page waits.
 	 * @return void
 	 */
-	public function send() {
+	public function send( $timeout = 15 ) {
 		if ( ! MarketingBase_Options::is_connected() ) {
 			return;
 		}
@@ -81,17 +93,19 @@ class MarketingBase_Heartbeat {
 		$response = wp_remote_post(
 			MarketingBase_Options::api_url() . '/api/wordpress/heartbeat/',
 			array(
-				'timeout' => 15,
+				'timeout' => (int) $timeout,
 				'headers' => array(
 					'Content-Type'  => 'application/json',
 					'Authorization' => 'Bearer ' . $token,
 				),
 				'body'    => wp_json_encode(
 					array(
-						'site_url'       => home_url(),
-						'plugin_version' => MARKETINGBASE_VERSION,
-						'wp_version'     => get_bloginfo( 'version' ),
-						'pixel_present'  => true,
+						'site_url'           => home_url(),
+						'plugin_version'     => MARKETINGBASE_VERSION,
+						'wp_version'         => get_bloginfo( 'version' ),
+						'pixel_present'      => true,
+						// Lets the app say "No WooCommerce" rather than "Off".
+						'woocommerce_active' => MarketingBase_WooCommerce::is_woocommerce_active(),
 					)
 				),
 			)
@@ -103,15 +117,28 @@ class MarketingBase_Heartbeat {
 
 		$code = (int) wp_remote_retrieve_response_code( $response );
 		if ( 401 === $code || 403 === $code ) {
-			// Platform revoked/removed this connection — tear down locally.
+			// Removed in the MarketingBase app. The token is dead, so nothing is
+			// sent back; the WooCommerce key is removed here before clear()
+			// forgets which one it was.
+			MarketingBase_WooCommerce::instance()->teardown( false );
 			self::unschedule();
 			MarketingBase_Options::clear();
+			MarketingBase_Options::set_flash( 'remote_disconnected' );
 			return;
 		}
 
 		MarketingBase_Options::update( array( 'last_heartbeat_at' => time() ) );
-		if ( 200 === $code ) {
-			MarketingBase_Options::adopt_pixel( json_decode( wp_remote_retrieve_body( $response ), true ) );
+		if ( 200 !== $code ) {
+			return;
 		}
+		$body = json_decode( wp_remote_retrieve_body( $response ), true );
+		if ( is_array( $body ) && array_key_exists( 'order_tracking', $body ) && false === $body['order_tracking']
+			&& MarketingBase_WooCommerce::is_enabled() ) {
+			// teardown() also tells MarketingBase, which answers with the pixel
+			// this site should print now, so no adopt_pixel() from this answer.
+			MarketingBase_WooCommerce::instance()->turn_off_from_platform();
+			return;
+		}
+		MarketingBase_Options::adopt_pixel( $body );
 	}
 }

@@ -20,6 +20,7 @@ if ( is_array( $marketingbase_settings ) && ! empty( $marketingbase_settings['wc
 }
 
 delete_option( 'marketingbase_settings' );
+delete_option( 'marketingbase_flash' );
 delete_transient( 'marketingbase_connect_state' );
 // Left by this plugin's earlier name, if an upgrade never ran.
 delete_option( 'lcup_settings' );

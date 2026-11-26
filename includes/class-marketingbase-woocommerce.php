@@ -91,6 +91,103 @@ class MarketingBase_WooCommerce {
 	}
 
 	/**
+	 * Hooks that run whether or not WooCommerce is active yet. A site connected
+	 * before WooCommerce was installed gets order tracking when WooCommerce is
+	 * activated, without anyone having to find the Enable button. Registered
+	 * from marketingbase_init(), outside register(), which returns early when
+	 * WooCommerce is absent.
+	 *
+	 * @return void
+	 */
+	public static function register_activation_watch() {
+		add_action( 'activated_plugin', array( __CLASS__, 'on_plugin_activated' ) );
+		add_action( 'admin_init', array( __CLASS__, 'maybe_auto_enable' ) );
+		add_action( 'admin_notices', array( __CLASS__, 'render_auto_enable_notice' ) );
+	}
+
+	/**
+	 * WooCommerce was just activated: mark order tracking to be turned on.
+	 *
+	 * Only marked here. The work happens on the next admin request
+	 * (maybe_auto_enable), once WooCommerce has finished its own activation
+	 * and its tables and functions are all in place.
+	 *
+	 * @param string $plugin Plugin basename that was activated.
+	 * @return void
+	 */
+	public static function on_plugin_activated( $plugin ) {
+		if ( 'woocommerce/woocommerce.php' !== $plugin ) {
+			return;
+		}
+		if ( ! MarketingBase_Options::is_connected() || self::is_enabled() ) {
+			return;
+		}
+		// Someone who turned order tracking off keeps it off.
+		if ( MarketingBase_Options::get( 'wc_turned_off', false ) ) {
+			return;
+		}
+		MarketingBase_Options::update( array( 'wc_auto_enable_pending' => true ) );
+	}
+
+	/**
+	 * Turn order tracking on after WooCommerce was activated. Runs once: the
+	 * mark is cleared before trying, so a failure never retries on every page
+	 * load; the notice then points to the Enable button.
+	 *
+	 * @return void
+	 */
+	public static function maybe_auto_enable() {
+		if ( ! MarketingBase_Options::get( 'wc_auto_enable_pending', false ) ) {
+			return;
+		}
+		// The REST key is minted for the current user, so only an administrator's
+		// request does this, never an AJAX call or a shop manager's page view.
+		if ( wp_doing_ajax() || ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		MarketingBase_Options::update( array( 'wc_auto_enable_pending' => false ) );
+		if ( ! MarketingBase_Options::is_connected() || ! self::is_woocommerce_active() || self::is_enabled() ) {
+			return;
+		}
+
+		$error = self::instance()->enable();
+		MarketingBase_Options::update( array( 'wc_auto_enable_result' => '' === $error ? 'ok' : $error ) );
+		// Tell MarketingBase at once that the site now has a store.
+		MarketingBase_Heartbeat::instance()->send();
+	}
+
+	/**
+	 * Say once, on whichever admin page comes next, what happened.
+	 *
+	 * @return void
+	 */
+	public static function render_auto_enable_notice() {
+		$result = (string) MarketingBase_Options::get( 'wc_auto_enable_result', '' );
+		if ( '' === $result || ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		MarketingBase_Options::update( array( 'wc_auto_enable_result' => '' ) );
+
+		if ( 'ok' === $result ) {
+			printf(
+				'<div class="notice notice-success is-dismissible"><p>%s</p></div>',
+				esc_html__( 'MarketingBase found WooCommerce and turned on order tracking. Recent orders are importing now and will be matched to the ads that brought them.', 'marketingbase' )
+			);
+			return;
+		}
+
+		$message = 'wc_plan_limit' === $result
+			? __( 'MarketingBase found WooCommerce, but your MarketingBase plan has no room for another store, so order tracking is off. Upgrade in MarketingBase, then click Enable order tracking.', 'marketingbase' )
+			: __( 'MarketingBase found WooCommerce but could not turn on order tracking.', 'marketingbase' );
+		printf(
+			'<div class="notice notice-warning is-dismissible"><p>%1$s <a href="%2$s">%3$s</a></p></div>',
+			esc_html( $message ),
+			esc_url( admin_url( 'options-general.php?page=' . MarketingBase_Settings_Page::PAGE_SLUG ) ),
+			esc_html__( 'Open MarketingBase settings', 'marketingbase' )
+		);
+	}
+
+	/**
 	 * Wire up hooks (only meaningful when WooCommerce is installed).
 	 *
 	 * @return void
@@ -186,6 +283,7 @@ class MarketingBase_WooCommerce {
 			array(
 				'woocommerce_enabled' => true,
 				'wc_api_key_id'       => $keys['key_id'],
+				'wc_turned_off'       => false,
 			)
 		);
 		// The store may have a pixel of its own; print that one from now on.
@@ -205,6 +303,8 @@ class MarketingBase_WooCommerce {
 		check_admin_referer( 'marketingbase_wc_disable' );
 
 		$this->teardown();
+		// Remembered so activating WooCommerce again does not turn it back on.
+		MarketingBase_Options::update( array( 'wc_turned_off' => true ) );
 		$this->redirect_to_settings( '', 'wc_disabled' );
 	}
 
@@ -213,16 +313,18 @@ class MarketingBase_WooCommerce {
 	 * the local REST key, clear the flags. Safe to call when already off (no-op)
 	 * — also invoked when the whole plugin is disconnected.
 	 *
+	 * @param bool $notify Tell MarketingBase. False when the connection token is
+	 *                     already revoked (the site was removed in the app).
 	 * @return void
 	 */
-	public function teardown() {
+	public function teardown( $notify = true ) {
 		if ( ! self::is_enabled() ) {
 			return;
 		}
 
 		$token    = MarketingBase_Options::get( 'connection_token' );
 		$response = null;
-		if ( '' !== $token ) {
+		if ( $notify && '' !== $token ) {
 			$response = wp_remote_post(
 				MarketingBase_Options::api_url() . '/api/wordpress/woocommerce/disconnect/',
 				array(
@@ -248,6 +350,26 @@ class MarketingBase_WooCommerce {
 		if ( null !== $response && ! is_wp_error( $response ) && 200 === (int) wp_remote_retrieve_response_code( $response ) ) {
 			MarketingBase_Options::adopt_pixel( json_decode( wp_remote_retrieve_body( $response ), true ) );
 		}
+	}
+
+	/**
+	 * The store was disconnected in the MarketingBase app: match it here.
+	 *
+	 * Same teardown as the Turn off button (the call back to MarketingBase is
+	 * harmless there and returns the pixel this site should print now), and
+	 * remembered as a deliberate off so activating WooCommerce again does not
+	 * turn it back on. Called from the heartbeat, which can run from WP-Cron
+	 * with no user signed in: nothing here needs one.
+	 *
+	 * @return void
+	 */
+	public function turn_off_from_platform() {
+		if ( ! self::is_enabled() ) {
+			return;
+		}
+		$this->teardown();
+		MarketingBase_Options::update( array( 'wc_turned_off' => true ) );
+		MarketingBase_Options::set_flash( 'wc_remote_off' );
 	}
 
 	/**
