@@ -38,6 +38,7 @@ class MarketingBase_Settings_Page {
 		add_action( 'admin_menu', array( $this, 'add_menu' ) );
 		add_action( 'admin_init', array( $this, 'suggest_privacy_policy_text' ) );
 		add_action( 'admin_notices', array( $this, 'render_flash' ) );
+		add_action( 'admin_post_marketingbase_agents_save', array( $this, 'handle_agents_save' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( MARKETINGBASE_PLUGIN_FILE ), array( $this, 'action_links' ) );
 	}
 
@@ -216,6 +217,8 @@ class MarketingBase_Settings_Page {
 					<?php endif; ?>
 				<?php endif; ?>
 
+				<?php $this->render_agents( $settings ); ?>
+
 				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin-top:24px;">
 					<input type="hidden" name="action" value="marketingbase_disconnect" />
 					<?php wp_nonce_field( 'marketingbase_disconnect' ); ?>
@@ -228,6 +231,132 @@ class MarketingBase_Settings_Page {
 			<?php endif; ?>
 		</div>
 		<?php
+	}
+
+	/**
+	 * The "AI shopping agents" section: what verified agents did here lately,
+	 * and the switch that lets them past the CAPTCHA.
+	 *
+	 * @param array<string,mixed> $settings Current settings.
+	 * @return void
+	 */
+	private function render_agents( $settings ) {
+		$totals   = MarketingBase_Agents::totals( 30 );
+		$agents   = MarketingBase_Agents::agents();
+		$captchas = MarketingBase_Agents::supported_captchas();
+		$currency = function_exists( 'get_woocommerce_currency' ) ? get_woocommerce_currency() : '';
+		?>
+		<hr style="margin:24px 0;" />
+		<h2 style="font-size:1.1rem;"><?php esc_html_e( 'AI shopping agents', 'marketingbase' ); ?></h2>
+		<p class="description" style="max-width:640px;">
+			<?php esc_html_e( 'ChatGPT\'s agent and Google\'s agent can browse your store and buy for their user. Anyone can claim to be one in a user agent, so MarketingBase only counts an agent that proves it: a signature made with the key the agent publishes, or for Google\'s agent, a visit from the addresses Google publishes for it. Their visits are kept out of the conversions sent to your ad platforms, and their orders are marked with the agent that placed them.', 'marketingbase' ); ?>
+		</p>
+
+		<table class="widefat striped" style="max-width:640px;margin-top:12px;">
+			<thead>
+				<tr>
+					<th><?php esc_html_e( 'Last 30 days', 'marketingbase' ); ?></th>
+					<th><?php esc_html_e( 'Verified visits', 'marketingbase' ); ?></th>
+					<th><?php esc_html_e( 'Orders', 'marketingbase' ); ?></th>
+					<th><?php esc_html_e( 'Sales', 'marketingbase' ); ?></th>
+				</tr>
+			</thead>
+			<tbody>
+				<?php foreach ( $agents as $slug => $agent ) : ?>
+					<?php
+					$row = isset( $totals['agents'][ $slug ] ) ? $totals['agents'][ $slug ] : array(
+						'visits'  => 0,
+						'orders'  => 0,
+						'revenue' => 0.0,
+					);
+					?>
+					<tr>
+						<td><?php echo esc_html( $this->agent_label( $slug, $agent['name'] ) ); ?></td>
+						<td><?php echo esc_html( number_format_i18n( $row['visits'] ) ); ?></td>
+						<td><?php echo esc_html( number_format_i18n( $row['orders'] ) ); ?></td>
+						<td><?php echo esc_html( trim( number_format_i18n( $row['revenue'], 2 ) . ' ' . $currency ) ); ?></td>
+					</tr>
+				<?php endforeach; ?>
+			</tbody>
+		</table>
+		<?php if ( ! empty( $totals['last'] ) && isset( $agents[ $totals['last']['agent'] ] ) ) : ?>
+			<p class="description">
+				<?php
+				printf(
+					/* translators: 1: agent name, 2: how long ago, e.g. "3 hours". */
+					esc_html__( 'Last verified: %1$s, %2$s ago.', 'marketingbase' ),
+					esc_html( $this->agent_label( $totals['last']['agent'], $agents[ $totals['last']['agent'] ]['name'] ) ),
+					esc_html( human_time_diff( (int) $totals['last']['at'] ) )
+				);
+				?>
+			</p>
+		<?php endif; ?>
+
+		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin-top:16px;max-width:640px;">
+			<input type="hidden" name="action" value="marketingbase_agents_save" />
+			<?php wp_nonce_field( 'marketingbase_agents_save' ); ?>
+			<label>
+				<input type="checkbox" name="agents_skip_captcha" value="1" <?php checked( ! empty( $settings['agents_skip_captcha'] ) ); ?> />
+				<?php esc_html_e( 'Let verified AI shopping agents skip the CAPTCHA', 'marketingbase' ); ?>
+			</label>
+			<p class="description">
+				<?php esc_html_e( 'A CAPTCHA at checkout stops AI agents as well as bots, so those sales never happen. With this on, an agent that has proved who it is does not see the CAPTCHA; everyone else, including anything that only claims to be an agent, still does.', 'marketingbase' ); ?>
+			</p>
+			<p class="description">
+				<?php if ( empty( $captchas ) ) : ?>
+					<?php esc_html_e( 'This works with Simple Cloudflare Turnstile, reCAPTCHA for WooCommerce and hCaptcha. None of them is active on this site. Other plugins can ask marketingbase_verified_agent().', 'marketingbase' ); ?>
+				<?php else : ?>
+					<?php
+					printf(
+						/* translators: %s: names of CAPTCHA plugins, e.g. "Simple Cloudflare Turnstile". */
+						esc_html__( 'Works with your CAPTCHA plugin: %s.', 'marketingbase' ),
+						esc_html( implode( ', ', $captchas ) )
+					);
+					?>
+				<?php endif; ?>
+				<?php esc_html_e( 'A firewall in front of your site, such as Cloudflare\'s bot settings, can still block agents before they reach WordPress.', 'marketingbase' ); ?>
+			</p>
+			<p><button type="submit" class="button button-secondary"><?php esc_html_e( 'Save', 'marketingbase' ); ?></button></p>
+		</form>
+		<?php
+	}
+
+	/**
+	 * @param string $slug Agent slug.
+	 * @param string $name Its untranslated name.
+	 * @return string
+	 */
+	private function agent_label( $slug, $name ) {
+		if ( 'chatgpt' === $slug ) {
+			return __( 'ChatGPT agent', 'marketingbase' );
+		}
+		if ( 'google' === $slug ) {
+			return __( 'Google agent', 'marketingbase' );
+		}
+		return $name;
+	}
+
+	/**
+	 * Save the AI shopping agent switch.
+	 *
+	 * @return void
+	 */
+	public function handle_agents_save() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'You are not allowed to do that.', 'marketingbase' ) );
+		}
+		check_admin_referer( 'marketingbase_agents_save' );
+		MarketingBase_Options::update( array( 'agents_skip_captcha' => ! empty( $_POST['agents_skip_captcha'] ) ) );
+		wp_safe_redirect(
+			add_query_arg(
+				array(
+					'page'                 => self::PAGE_SLUG,
+					'marketingbase_notice' => 'agents_saved',
+				),
+				admin_url( 'options-general.php' )
+			)
+		);
+		exit;
 	}
 
 	/**
@@ -250,6 +379,8 @@ class MarketingBase_Settings_Page {
 			$this->notice( 'success', __( 'WooCommerce order tracking is on. Recent orders are importing now.', 'marketingbase' ) );
 		} elseif ( 'wc_disabled' === $notice ) {
 			$this->notice( 'info', __( 'WooCommerce order tracking has been turned off.', 'marketingbase' ) );
+		} elseif ( 'agents_saved' === $notice ) {
+			$this->notice( 'success', __( 'AI shopping agent settings saved.', 'marketingbase' ) );
 		}
 
 		if ( '' !== $error ) {

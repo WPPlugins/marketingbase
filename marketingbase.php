@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       MarketingBase
  * Description:       Connect this site to MarketingBase in one click: the Universal Pixel on every page, WooCommerce orders matched to your ads, no code to copy.
- * Version:           1.0.1
+ * Version:           1.1.0
  * Requires at least: 5.8
  * Requires PHP:      7.4
  * Author:            MarketingBase
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'MARKETINGBASE_VERSION', '1.0.1' );
+define( 'MARKETINGBASE_VERSION', '1.1.0' );
 define( 'MARKETINGBASE_PLUGIN_FILE', __FILE__ );
 define( 'MARKETINGBASE_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MARKETINGBASE_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -47,6 +47,25 @@ require_once MARKETINGBASE_PLUGIN_DIR . 'includes/class-marketingbase-woocommerc
 require_once MARKETINGBASE_PLUGIN_DIR . 'includes/class-marketingbase-events.php';
 require_once MARKETINGBASE_PLUGIN_DIR . 'includes/class-marketingbase-content.php';
 require_once MARKETINGBASE_PLUGIN_DIR . 'includes/class-marketingbase-settings-page.php';
+require_once MARKETINGBASE_PLUGIN_DIR . 'includes/class-marketingbase-structured-fields.php';
+require_once MARKETINGBASE_PLUGIN_DIR . 'includes/class-marketingbase-web-bot-auth.php';
+require_once MARKETINGBASE_PLUGIN_DIR . 'includes/class-marketingbase-ip-ranges.php';
+require_once MARKETINGBASE_PLUGIN_DIR . 'includes/class-marketingbase-agents.php';
+
+// Before plugins_loaded: hCaptcha decides whether to load during it.
+MarketingBase_Agents::register_early();
+
+/**
+ * The AI agent shopping on this request, if it proved who it is (a Web Bot
+ * Auth signature, or Google's published addresses), else null. For CAPTCHA,
+ * fraud and firewall plugins that want to let verified agents through.
+ *
+ * @return string|null Agent slug: chatgpt or google.
+ */
+function marketingbase_verified_agent() {
+	$current = MarketingBase_Agents::current();
+	return null === $current ? null : $current['agent'];
+}
 
 /**
  * Boot the plugin once WordPress has loaded.
@@ -61,6 +80,7 @@ function marketingbase_init() {
 	MarketingBase_WooCommerce::register_activation_watch();
 	MarketingBase_Events::instance()->register();
 	MarketingBase_Content::instance()->register();
+	MarketingBase_Agents::instance()->register();
 
 	if ( is_admin() ) {
 		MarketingBase_Settings_Page::instance()->register();

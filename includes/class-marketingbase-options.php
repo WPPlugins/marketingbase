@@ -35,6 +35,8 @@ class MarketingBase_Options {
 			'pixel_host'       => '',
 			'connected_at'     => 0,
 			'plugin_version'   => MARKETINGBASE_VERSION,
+			// Let verified AI shopping agents skip the CAPTCHA (MarketingBase_Agents). Off until the owner turns it on.
+			'agents_skip_captcha' => false,
 		);
 		$stored = get_option( self::OPTION_KEY, array() );
 		if ( ! is_array( $stored ) ) {

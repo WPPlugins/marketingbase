@@ -2,9 +2,9 @@
 Contributors: marketingbaseapp
 Tags: analytics, conversion tracking, attribution, pixel, woocommerce
 Requires at least: 5.8
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.1
+Stable tag: 1.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -22,6 +22,7 @@ MarketingBase is a marketing platform for small businesses, early-stage startups
 * **WooCommerce:** when WooCommerce is installed, connecting also turns on order tracking. Orders sync to MarketingBase with their revenue and are matched to the ad clicks that brought them, and checkout keeps the click IDs and UTM parameters on each order.
 * Reports a periodic health signal so your site shows as connected in MarketingBase.
 * Lets MarketingBase save blog drafts on your site when you ask it to write one. Drafts only; a draft is published only when you ask.
+* **AI shopping agents:** recognises ChatGPT's agent and Google's agent when they prove who they are (a signature made with the key the agent publishes, or for Google's agent, its published addresses), marks the orders they place, and keeps their visits out of the conversions sent to your ad platforms. Optionally, verified agents skip the checkout CAPTCHA of Simple Cloudflare Turnstile, reCAPTCHA for WooCommerce or hCaptcha; anything that only claims to be an agent still gets the CAPTCHA.
 * Disconnect at any time from the plugin settings.
 
 **You will need a MarketingBase account.** The Free plan needs no card, and you can create the account during the connect flow.
@@ -36,13 +37,20 @@ The plugin communicates with the following MarketingBase services:
 
 2. **MarketingBase API (`api.marketingbase.app`)**: after you approve, the plugin exchanges a one-time authorization code for your pixel key and a connection token. It then sends an hourly health "heartbeat" with your site URL, this plugin's version and your WordPress version, and notifies this service when you disconnect. When WooCommerce is installed, the plugin creates a WooCommerce REST API key and sends it to this service, which uses it to import orders and to register order webhooks on your store.
 
-3. **MarketingBase pixel host (`pixel.marketingbase.app`)**: the pixel loader script (`/pixel/<your-pixel-key>.js`) is loaded by visitors' browsers on your site's pages, and the pixel sends its measurements to the same host. It runs only after you connect the site. On behalf of your MarketingBase account it records: the pages visitors view; on a WooCommerce store, product views, items added to the cart, checkout started and searches, with the product's id, name, category and price; the advertising click identifiers and campaign (UTM) parameters in the address of the page a visitor arrives on; and the visitor's IP address and browser details. At checkout it sends a one-way (SHA-256) hash of the customer's email address, made in the browser; the address itself is not sent by the pixel. The pixel reads the visitor's choice from your site's consent manager, if you use one, and sends it with every event.
+3. **MarketingBase pixel host (`pixel.marketingbase.app`)**: the pixel loader script (`/pixel/<your-pixel-key>.js`) is loaded by visitors' browsers on your site's pages, and the pixel sends its measurements to the same host. It runs only after you connect the site. On behalf of your MarketingBase account it records: the pages visitors view; on a WooCommerce store, product views, items added to the cart, checkout started and searches, with the product's id, name, category and price; the advertising click identifiers and campaign (UTM) parameters in the address of the page a visitor arrives on; and the visitor's IP address and browser details. At checkout it sends a one-way (SHA-256) hash of the customer's email address, made in the browser; the address itself is not sent by the pixel. The pixel reads the visitor's choice from your site's consent manager, if you use one, and sends it with every event. With every event it also sends a yes/no saying whether the visitor is logged in to your WordPress site (no user name, email or id); you can turn this off with the `marketingbase_send_signed_in` filter.
 
 **Stored in the visitor's browser on a WooCommerce store:** for the length of the browser session, the click identifiers, campaign parameters, landing page and referrer of the visit are kept in sessionStorage and in a session cookie named `mb_attr`. When an order is placed they are saved on the order as `_marketingbase_` order meta.
 
 **WooCommerce orders:** with order tracking on, MarketingBase reads your orders (including customer and billing details) through the WooCommerce REST API key the plugin creates, to report sales and match them to advertising.
 
 The plugin suggests wording covering the above for your privacy policy, under Settings → Privacy → Policy guide.
+
+**AI shopping agents:** when a visitor presents an AI agent's signature, the plugin checks it against the public keys that agent publishes, and for a visitor whose browser says it is Google's agent, against the addresses Google publishes for it. It downloads those public files from:
+
+4. **OpenAI (`chatgpt.com`)**: the ChatGPT agent's public keys, at `https://chatgpt.com/.well-known/http-message-signatures-directory`. Fetched only when a visitor presents a ChatGPT signature, at most once an hour. Nothing about your site or your visitors is sent; it is a plain download. OpenAI's terms: https://openai.com/policies/terms-of-use/ and privacy policy: https://openai.com/policies/privacy-policy/
+5. **Google (`agent.bot.goog` and `developers.google.com`)**: Google's agent's public keys, at `https://agent.bot.goog/.well-known/http-message-signatures-directory`, and the address ranges Google publishes for it, at `https://developers.google.com/static/crawling/ipranges/user-triggered-agents.json`. Fetched only when a visitor presents a Google signature or says it is Google's agent, at most once an hour for the keys and once a day for the addresses. Nothing about your site or your visitors is sent. Google's terms: https://policies.google.com/terms and privacy policy: https://policies.google.com/privacy
+
+A verified agent's browser gets a cookie named `marketingbase_agent` for 30 minutes, holding only which agent it is, signed with your site's secret keys so it cannot be made by anyone else. Orders it places are saved with `_marketingbase_ai_agent` order meta.
 
 MarketingBase may also call this site, at `/wp-json/marketingbase/v1/`, to save or publish a blog draft you asked it to write. Each request is signed with a key derived from your connection token, is valid for five minutes, and can act only on posts this plugin created.
 
@@ -80,11 +88,28 @@ Activating this plugin takes over the connection, deactivates the old plugin so 
 
 Open MarketingBase (there is an "Open MarketingBase" button on the plugin settings page after connecting) and sign in with the same method you used to connect.
 
+= Can AI shopping agents buy on my store? =
+
+ChatGPT's agent and Google's agent browse a store in a real browser and can check out for their user, who confirms the purchase. A CAPTCHA at checkout stops them as surely as it stops bots. Under Settings → MarketingBase → AI shopping agents you can let agents that prove who they are skip the CAPTCHA (Simple Cloudflare Turnstile, reCAPTCHA for WooCommerce and hCaptcha are supported). The same section shows how many verified agent visits, orders and sales your store had in the last 30 days.
+
+= Can a scraper pretend to be an AI agent? =
+
+It can put "ChatGPT" in its user agent, and the plugin ignores that. An agent counts only with a signature made by the key the agent publishes, or, for Google's agent, a visit from the addresses Google publishes for it. Not every agent signs every visit: when one does not prove itself, your store treats it like any other visitor. Other plugins can ask `marketingbase_verified_agent()`, and you can add agents with the `marketingbase_trusted_agents` filter. A firewall in front of your site, such as Cloudflare's bot settings, can still block agents before they reach WordPress.
+
 = How do I remove the pixel? =
 
 Click **Disconnect** on the plugin settings page, or deactivate or delete the plugin. Deleting the plugin removes all stored connection data and the WooCommerce API key it created.
 
 == Changelog ==
+
+= 1.1.0 =
+* AI shopping agents. ChatGPT's agent and Google's agent are recognised when they prove who they are: a Web Bot Auth signature made with the agent's published key, or, for Google's agent, its published addresses. A user agent alone never counts.
+* Orders placed by a verified agent are marked with the agent that placed it, and the agent's visits are kept out of the conversions sent to your ad platforms.
+* New setting: let verified AI shopping agents skip the CAPTCHA (Simple Cloudflare Turnstile, reCAPTCHA for WooCommerce, hCaptcha). Off until you turn it on.
+* Settings → MarketingBase shows verified agent visits, orders and sales for the last 30 days.
+
+= 1.0.2 =
+* The pixel now knows whether a visitor is logged in to your site, so MarketingBase Insights can show logged-in visitors apart from everyone else. Only a yes or no is sent, never who the person is. To turn it off, return false from the `marketingbase_send_signed_in` filter.
 
 = 1.0.1 =
 * Installed WooCommerce after connecting? Order tracking now turns on by itself when WooCommerce is activated, and a notice says so. If you turned order tracking off yourself, it stays off.

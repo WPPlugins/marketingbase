@@ -20,8 +20,22 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * We enqueue it as an external script (so it is registered the WordPress way,
  * not printed by hand) and add the `async` + `data-cfasync` attributes through
- * the `script_loader_tag` filter. The optional early-queue inline stub is
- * omitted — the loader self-initializes (drains window.lk.q, fires page_view).
+ * the `script_loader_tag` filter.
+ *
+ * Before the loader, a small inline script queues lk('visitor', {signed_in})
+ * on the stub: whether the person browsing is logged in to WordPress, so
+ * MarketingBase Insights can show signed-in visitors apart from everyone
+ * else. Queued, it reaches the loader before its first page_view. Only a yes
+ * or no is printed, never who the person is. Page caches do not store or serve
+ * pages for logged-in users, so a cached page is a logged-out page and says
+ * so. Sites can turn it off with the `marketingbase_send_signed_in` filter.
+ *
+ * When an AI agent has proved who it is (MarketingBase_Agents), the same call
+ * carries ai_agent, e.g. lk('visitor', {signed_in:false, ai_agent:"chatgpt"}),
+ * so MarketingBase counts the visit as the agent's and never sends it to an ad
+ * platform as a person's. Such a page is kept out of page caches
+ * (MarketingBase_Agents::keep_out_of_page_cache), so the flag is never served
+ * to anyone else.
  */
 class MarketingBase_Pixel {
 
@@ -68,6 +82,40 @@ class MarketingBase_Pixel {
 		// In the <head> (in_footer = false). The version is the plugin's: the
 		// loader itself is versioned by MarketingBase and ignores the parameter.
 		wp_enqueue_script( self::HANDLE, $src, array(), MARKETINGBASE_VERSION, false );
+
+		/**
+		 * Whether to tell the pixel if the visitor is logged in to WordPress.
+		 *
+		 * @param bool $send Default true.
+		 */
+		$signed_in = apply_filters( 'marketingbase_send_signed_in', true ) ? is_user_logged_in() : null;
+		$agent     = MarketingBase_Agents::current();
+		$script    = self::visitor_script( $signed_in, null === $agent ? '' : $agent['agent'] );
+		if ( '' !== $script ) {
+			wp_add_inline_script( self::HANDLE, $script, 'before' );
+		}
+	}
+
+	/**
+	 * The inline script that queues lk('visitor', {...}) before the loader.
+	 *
+	 * @param bool|null $signed_in Whether the visitor is logged in; null leaves it out.
+	 * @param string    $ai_agent  The verified agent's slug, or ''.
+	 * @return string '' when there is nothing to say.
+	 */
+	public static function visitor_script( $signed_in, $ai_agent = '' ) {
+		$fields = array();
+		if ( null !== $signed_in ) {
+			$fields[] = 'signed_in:' . ( $signed_in ? 'true' : 'false' );
+		}
+		if ( '' !== $ai_agent && preg_match( '/^[a-z0-9_-]{1,32}$/', $ai_agent ) ) {
+			$fields[] = 'ai_agent:"' . $ai_agent . '"';
+		}
+		if ( empty( $fields ) ) {
+			return '';
+		}
+		return 'window.lk=window.lk||function(){(window.lk.q=window.lk.q||[]).push(arguments)};'
+			. 'window.lk("visitor",{' . implode( ',', $fields ) . '});';
 	}
 
 	/**
@@ -81,6 +129,9 @@ class MarketingBase_Pixel {
 		if ( self::HANDLE !== $handle ) {
 			return $tag;
 		}
+		// $tag also holds the inline "before" script (the visitor stub). It gets
+		// the same attributes: browsers ignore async on an inline script, and
+		// data-cfasync keeps Rocket Loader from running it after the loader.
 		return str_replace( '<script ', '<script data-cfasync="false" async ', $tag );
 	}
 }

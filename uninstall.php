@@ -21,6 +21,12 @@ if ( is_array( $marketingbase_settings ) && ! empty( $marketingbase_settings['wc
 
 delete_option( 'marketingbase_settings' );
 delete_option( 'marketingbase_flash' );
+// AI shopping agents: counts, cached key directories and address ranges.
+delete_option( 'marketingbase_agent_stats' );
+foreach ( array( 'https://chatgpt.com', 'https://agent.bot.goog' ) as $marketingbase_agent_url ) {
+	delete_transient( 'marketingbase_agent_keys_' . md5( $marketingbase_agent_url ) );
+}
+delete_transient( 'marketingbase_agent_ranges_' . md5( 'https://developers.google.com/static/crawling/ipranges/user-triggered-agents.json' ) );
 delete_transient( 'marketingbase_connect_state' );
 // Left by this plugin's earlier name, if an upgrade never ran.
 delete_option( 'lcup_settings' );
